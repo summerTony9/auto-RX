@@ -26,6 +26,7 @@ def test_config_parses_required_and_optional_values(tmp_path):
             "SME_STATE_PATH": str(tmp_path / "state.json"),
             "SME_SMTP_MODE": "ssl",
             "SME_SEND_BASELINE": "true",
+            "SME_OFFLINE_FAILURE_THRESHOLD": "2",
         }
     )
 
@@ -34,6 +35,7 @@ def test_config_parses_required_and_optional_values(tmp_path):
     assert config.state_path == tmp_path / "state.json"
     assert config.smtp_mode == "ssl"
     assert config.send_baseline is True
+    assert config.offline_failure_threshold == 2
 
 
 def test_console_notify_mode_does_not_require_smtp(tmp_path):

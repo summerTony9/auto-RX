@@ -82,9 +82,8 @@ class Monitor:
 
             for record in unique_records.values():
                 state.mark_seen(record, now)
-            state.last_success_at = now
-            state.last_total_count = total_count
-            state.last_error_at = None
+            self._notify_recovery_if_needed(state, now, len(records), total_count)
+            self._mark_success(state, now, total_count)
             self.store.save(state)
             LOGGER.info(
                 "Baseline created with %s companies from %s fetched records",
@@ -125,9 +124,8 @@ class Monitor:
                 total_count,
             )
 
-        state.last_success_at = now
-        state.last_total_count = total_count
-        state.last_error_at = None
+        self._notify_recovery_if_needed(state, now, len(records), total_count)
+        self._mark_success(state, now, total_count)
         self.store.save(state)
         return CheckResult(
             success=True,
@@ -163,18 +161,57 @@ class Monitor:
         now = self.now_func()
         state, _ = self.store.load()
         state.last_error_at = now
+        state.consecutive_failures += 1
+        if not state.offline_since:
+            state.offline_since = now
 
-        if self._should_notify_error(state, title, now):
+        threshold_reached = (
+            state.consecutive_failures >= self.config.offline_failure_threshold
+        )
+        if threshold_reached and self._should_notify_at(state.offline_notified_at, now):
             try:
-                self.notifier.send_error(title, details)
-                state.error_notifications[title] = now
+                self.notifier.send_offline(
+                    title=title,
+                    details=details,
+                    consecutive_failures=state.consecutive_failures,
+                    offline_since=state.offline_since,
+                    checked_at=now,
+                )
+                state.offline_notified_at = now
             except EmailNotificationError as exc:
-                LOGGER.error("Error notification email failed: %s", exc)
+                LOGGER.error("Offline notification email failed: %s", exc)
 
         self.store.save(state)
 
-    def _should_notify_error(self, state: MonitorState, title: str, now: str) -> bool:
-        previous = state.error_notifications.get(title)
+    def _mark_success(self, state: MonitorState, now: str, total_count: int) -> None:
+        state.last_success_at = now
+        state.last_total_count = total_count
+        state.last_error_at = None
+        state.consecutive_failures = 0
+        state.offline_since = None
+        state.offline_notified_at = None
+
+    def _notify_recovery_if_needed(
+        self,
+        state: MonitorState,
+        now: str,
+        fetched_count: int,
+        total_count: int,
+    ) -> None:
+        if not state.offline_notified_at:
+            return
+
+        try:
+            self.notifier.send_recovery(
+                offline_since=state.offline_since,
+                recovered_at=now,
+                fetched_count=fetched_count,
+                total_count=total_count,
+            )
+        except EmailNotificationError as exc:
+            LOGGER.error("Recovery notification email failed: %s", exc)
+
+    def _should_notify_at(self, previous: str | None, now: str) -> bool:
         if not previous:
             return True
         if self.config.error_notify_cooldown_seconds == 0:

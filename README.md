@@ -8,7 +8,8 @@
 - 首次成功运行会发送一封基线邮件，列出现有企业和联系人。
 - 新企业按 `enterpriseUnid` 去重；缺失时退化为企业名称。
 - 邮件正文包含联系人姓名和联系电话。
-- 登录态失效时不更新状态，并发送频率限制后的异常邮件。
+- 登录态失效、接口超时或网络失败时不更新企业状态，并发送掉线提醒邮件。
+- 掉线后恢复成功时，会发送一封恢复正常邮件。
 
 ## 配置
 
@@ -96,6 +97,20 @@ cd auto-RX
 printf '%s\n' 'Bearer 新token' > data/authorization.txt
 docker compose restart monitor
 ```
+
+更新代码到最新版本：
+
+```bash
+cd auto-RX
+git fetch origin
+git checkout codex/sme-monitor
+git pull --ff-only origin codex/sme-monitor
+grep -q '^SME_OFFLINE_FAILURE_THRESHOLD=' .env && sed -i 's/^SME_OFFLINE_FAILURE_THRESHOLD=.*/SME_OFFLINE_FAILURE_THRESHOLD=1/' .env || echo 'SME_OFFLINE_FAILURE_THRESHOLD=1' >> .env
+docker compose up -d --build monitor
+docker compose logs -f monitor
+```
+
+说明：掉线提醒依赖监控进程仍在运行。如果整台服务器关机、Docker 服务停止，程序本身无法发邮件，需要用云厂商监控或外部探活服务兜底。
 
 ## 常用命令
 
@@ -196,6 +211,7 @@ pageNum=1..SME_MAX_PAGES
 - `SME_REQUEST_TIMEOUT_SECONDS`，默认 `20`
 - `SME_REQUEST_RETRIES`，默认 `3`
 - `SME_ERROR_NOTIFY_COOLDOWN_SECONDS`，默认 `3600`
+- `SME_OFFLINE_FAILURE_THRESHOLD`，默认 `1`，连续失败几次后发送掉线提醒
 - `SME_SEND_BASELINE`，默认 `true`
 - `SME_SMTP_MODE`，默认 `starttls`，可选 `starttls`、`ssl`、`plain`
 

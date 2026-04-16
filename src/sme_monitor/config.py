@@ -34,6 +34,7 @@ class Config:
     smtp_mode: str = "starttls"
     send_baseline: bool = True
     error_notify_cooldown_seconds: int = 3600
+    offline_failure_threshold: int = 1
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Config":
@@ -99,6 +100,12 @@ class Config:
                 "SME_ERROR_NOTIFY_COOLDOWN_SECONDS",
                 3600,
                 minimum=0,
+            ),
+            offline_failure_threshold=_int_env(
+                env,
+                "SME_OFFLINE_FAILURE_THRESHOLD",
+                1,
+                minimum=1,
             ),
         )
 

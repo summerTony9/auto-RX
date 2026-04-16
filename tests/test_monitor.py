@@ -1,6 +1,6 @@
 import json
 
-from sme_monitor.client import AuthExpiredError
+from sme_monitor.client import ApiError, AuthExpiredError
 from sme_monitor.config import Config
 from sme_monitor.models import DemandRecord
 from sme_monitor.monitor import Monitor
@@ -63,6 +63,8 @@ class FakeNotifier:
     def __init__(self, fail_new=False):
         self.new_batches = []
         self.errors = []
+        self.offline_alerts = []
+        self.recoveries = []
         self.fail_new = fail_new
 
     def send_new_companies(self, records):
@@ -72,6 +74,23 @@ class FakeNotifier:
 
     def send_error(self, title, details):
         self.errors.append((title, details))
+
+    def send_offline(
+        self,
+        title,
+        details,
+        consecutive_failures,
+        offline_since,
+        checked_at,
+    ):
+        self.offline_alerts.append(
+            (title, details, consecutive_failures, offline_since, checked_at)
+        )
+
+    def send_recovery(self, offline_since, recovered_at, fetched_count, total_count):
+        self.recoveries.append(
+            (offline_since, recovered_at, fetched_count, total_count)
+        )
 
 
 def build_monitor(tmp_path, client, notifier, **config_overrides):
@@ -201,10 +220,33 @@ def test_auth_expired_does_not_update_seen_and_sends_error(tmp_path):
     result = monitor.run_once()
 
     assert result.success is False
-    assert notifier.errors == [("登录态失效", "请先进行登录")]
+    assert notifier.offline_alerts == [
+        (
+            "登录态失效",
+            "请先进行登录",
+            1,
+            "2026-04-16T10:00:00Z",
+            "2026-04-16T10:00:00Z",
+        )
+    ]
     state = load_state(monitor.config.state_path)
     assert list(state["seen_companies"]) == ["enterprise:e1"]
     assert state["last_error_at"] == "2026-04-16T10:00:00Z"
+    assert state["consecutive_failures"] == 1
+    assert state["offline_notified_at"] == "2026-04-16T10:00:00Z"
+
+
+def test_api_error_sends_offline_notification(tmp_path):
+    notifier = FakeNotifier()
+    monitor = build_monitor(tmp_path, FakeClient([record()]), notifier)
+    monitor.run_once()
+
+    monitor.client = FakeClient(exc=ApiError("timed out"))
+    result = monitor.run_once()
+
+    assert result.success is False
+    assert notifier.offline_alerts[0][0] == "接口请求失败"
+    assert notifier.offline_alerts[0][1] == "timed out"
 
 
 def test_first_success_after_initial_auth_error_still_creates_baseline(tmp_path):
@@ -217,7 +259,7 @@ def test_first_success_after_initial_auth_error_still_creates_baseline(tmp_path)
     first_result = monitor.run_once()
 
     assert first_result.success is False
-    assert notifier.errors == [("登录态失效", "请先进行登录")]
+    assert notifier.offline_alerts[0][0] == "登录态失效"
 
     monitor.client = FakeClient([record()])
     second_result = monitor.run_once()
@@ -225,8 +267,47 @@ def test_first_success_after_initial_auth_error_still_creates_baseline(tmp_path)
     assert second_result.success is True
     assert second_result.baseline_created is True
     assert notifier.new_batches == []
+    assert notifier.recoveries == [
+        ("2026-04-16T10:00:00Z", "2026-04-16T10:00:00Z", 1, 1)
+    ]
     state = load_state(monitor.config.state_path)
     assert "enterprise:e1" in state["seen_companies"]
+    assert state["consecutive_failures"] == 0
+    assert state["offline_since"] is None
+    assert state["offline_notified_at"] is None
+
+
+def test_offline_notification_not_repeated_before_cooldown(tmp_path):
+    notifier = FakeNotifier()
+    monitor = build_monitor(tmp_path, FakeClient([record()]), notifier)
+    monitor.run_once()
+
+    monitor.client = FakeClient(exc=AuthExpiredError("请先进行登录"))
+    monitor.run_once()
+    monitor.run_once()
+
+    assert len(notifier.offline_alerts) == 1
+    state = load_state(monitor.config.state_path)
+    assert state["consecutive_failures"] == 2
+
+
+def test_offline_threshold_can_delay_notification(tmp_path):
+    notifier = FakeNotifier()
+    monitor = build_monitor(
+        tmp_path,
+        FakeClient([record()]),
+        notifier,
+        offline_failure_threshold=2,
+    )
+    monitor.run_once()
+
+    monitor.client = FakeClient(exc=AuthExpiredError("请先进行登录"))
+    monitor.run_once()
+    assert notifier.offline_alerts == []
+
+    monitor.run_once()
+    assert len(notifier.offline_alerts) == 1
+    assert notifier.offline_alerts[0][2] == 2
 
 
 def test_missing_contact_fields_render_as_not_provided():

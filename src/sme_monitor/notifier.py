@@ -26,6 +26,42 @@ class Notifier:
     def send_error(self, title: str, details: str) -> None:
         self.send(build_error_subject(title), build_error_body(title, details))
 
+    def send_offline(
+        self,
+        title: str,
+        details: str,
+        consecutive_failures: int,
+        offline_since: str | None,
+        checked_at: str,
+    ) -> None:
+        self.send(
+            build_offline_subject(title),
+            build_offline_body(
+                title=title,
+                details=details,
+                consecutive_failures=consecutive_failures,
+                offline_since=offline_since,
+                checked_at=checked_at,
+            ),
+        )
+
+    def send_recovery(
+        self,
+        offline_since: str | None,
+        recovered_at: str,
+        fetched_count: int,
+        total_count: int,
+    ) -> None:
+        self.send(
+            build_recovery_subject(),
+            build_recovery_body(
+                offline_since=offline_since,
+                recovered_at=recovered_at,
+                fetched_count=fetched_count,
+                total_count=total_count,
+            ),
+        )
+
     def send(self, subject: str, body: str) -> None:
         if self.config.notify_mode == "console":
             print("=" * 80)
@@ -117,6 +153,60 @@ def build_error_body(title: str, details: str) -> str:
             "",
             "异常详情：",
             details or "未提供",
+            "",
+        ]
+    )
+
+
+def build_offline_subject(title: str) -> str:
+    return f"[SME监控] 监控掉线：{title}"
+
+
+def build_offline_body(
+    title: str,
+    details: str,
+    consecutive_failures: int,
+    offline_since: str | None,
+    checked_at: str,
+) -> str:
+    return "\n".join(
+        [
+            f"监控掉线：{title}",
+            "",
+            f"连续失败次数：{consecutive_failures}",
+            f"首次失败时间：{offline_since or '未记录'}",
+            f"本次检查时间：{checked_at}",
+            "",
+            "处理方式：",
+            "1. 如果是登录态失效，更新服务器 data/authorization.txt 中的 Bearer token。",
+            "2. 更新后重启容器：docker compose restart monitor",
+            "3. 如果是网络或接口失败，查看日志：docker compose logs -f monitor",
+            "",
+            "异常详情：",
+            details or "未提供",
+            "",
+        ]
+    )
+
+
+def build_recovery_subject() -> str:
+    return "[SME监控] 监控恢复：已恢复正常"
+
+
+def build_recovery_body(
+    offline_since: str | None,
+    recovered_at: str,
+    fetched_count: int,
+    total_count: int,
+) -> str:
+    return "\n".join(
+        [
+            "监控已恢复正常。",
+            "",
+            f"首次失败时间：{offline_since or '未记录'}",
+            f"恢复检查时间：{recovered_at}",
+            f"本次抓取记录数：{fetched_count}",
+            f"接口总记录数：{total_count}",
             "",
         ]
     )
