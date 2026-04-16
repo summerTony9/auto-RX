@@ -1,0 +1,10 @@
+services:
+  monitor:
+    build: .
+    env_file:
+      - .env
+    environment:
+      SME_AUTHORIZATION_FILE: /data/authorization.txt
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
