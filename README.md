@@ -39,6 +39,18 @@ printf '%s\n' 'Bearer ...' > data/authorization.txt
 
 程序默认读取 `/data/authorization.txt`，对应本地目录 `./data/authorization.txt`。文件内容可以是完整的 `Bearer ...`，也可以只放 token 字符串，程序会自动补 `Bearer `。
 
+也可以配置账号密码，让程序在 token 失效后自动登录并把新 token 写回 `SME_AUTHORIZATION_FILE`：
+
+```text
+SME_LOGIN_USERNAME=你的登录账号
+SME_LOGIN_PASSWORD=你的登录密码
+SME_LOGIN_URL=https://www.smeservice.com/wx-xcx/rxapi/sys/auth/api/login
+SME_LOGIN_PASSWORD_ENCODING=rsa
+SME_LOGIN_REQUEST_FORMAT=json
+```
+
+启用后，接口返回 401/403 或“请先进行登录”时，程序会重新登录、更新 `data/authorization.txt`，并自动重试本次请求一次。当前金融机构端登录页要求密码 RSA 加密后提交，所以默认 `SME_LOGIN_PASSWORD_ENCODING=rsa`；`.env` 里仍填写原始密码，不要手动加密。不要把真实账号密码提交到 git，只放在服务器 `.env`。
+
 本地只想看输出、不发邮件时，可以设置：
 
 ```text
@@ -74,10 +86,12 @@ git clone -b codex/sme-monitor git@github.com:summerTony9/auto-RX.git
 cd auto-RX
 cp .env.example .env
 mkdir -p data
-printf '%s\n' 'Bearer 你的最新token' > data/authorization.txt
 ```
 
-编辑 `.env`，填写 SMTP 配置：
+编辑 `.env`，填写 SMTP 配置，并二选一配置登录方式：
+
+- 填写 `SME_LOGIN_USERNAME` 和 `SME_LOGIN_PASSWORD`，程序会自动换 token。
+- 或手动写入 `data/authorization.txt`。
 
 ```bash
 nano .env
@@ -97,6 +111,8 @@ cd auto-RX
 printf '%s\n' 'Bearer 新token' > data/authorization.txt
 docker compose restart monitor
 ```
+
+如果 `.env` 已填写 `SME_LOGIN_USERNAME` 和 `SME_LOGIN_PASSWORD`，通常不需要手动执行上面的 token 更新命令。
 
 更新代码到最新版本：
 
@@ -191,7 +207,7 @@ pageNum=1..SME_MAX_PAGES
 
 必填：
 
-- `SME_AUTHORIZATION` 或 `SME_AUTHORIZATION_FILE`
+- `SME_AUTHORIZATION`、`SME_AUTHORIZATION_FILE` 或 `SME_LOGIN_USERNAME`/`SME_LOGIN_PASSWORD`
 - `SMTP_HOST`
 - `SMTP_PORT`
 - `SMTP_USER`
@@ -202,6 +218,11 @@ pageNum=1..SME_MAX_PAGES
 可选：
 
 - `SME_AUTHORIZATION_FILE`，Docker 默认 `/data/authorization.txt`
+- `SME_LOGIN_USERNAME`，登录账号；配置后 token 失效会自动换新
+- `SME_LOGIN_PASSWORD`，登录密码；只写在服务器 `.env`
+- `SME_LOGIN_URL`，默认 `https://www.smeservice.com/wx-xcx/rxapi/sys/auth/api/login`
+- `SME_LOGIN_PASSWORD_ENCODING`，默认 `rsa`，可选 `rsa`、`base64`、`plain`
+- `SME_LOGIN_REQUEST_FORMAT`，默认 `json`，可选 `json`、`form`
 - `SME_COOKIE`
 - `SME_NOTIFY_MODE`，默认 `smtp`，本地调试可设为 `console`
 - `SME_POLL_SECONDS`，默认 `300`

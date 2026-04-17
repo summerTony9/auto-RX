@@ -63,3 +63,18 @@ def test_config_reads_authorization_from_file(tmp_path):
     )
 
     assert config.get_authorization() == "Bearer abc.def.ghi"
+
+
+def test_config_allows_login_credentials_without_initial_token():
+    config = Config.from_env(
+        {
+            "SME_LOGIN_USERNAME": "user",
+            "SME_LOGIN_PASSWORD": "password",
+            "SME_NOTIFY_MODE": "console",
+        }
+    )
+
+    assert config.has_login_credentials() is True
+    assert config.login_url == "https://www.smeservice.com/wx-xcx/rxapi/sys/auth/api/login"
+    assert config.login_password_encoding == "rsa"
+    assert config.login_request_format == "json"

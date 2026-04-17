@@ -66,3 +66,47 @@ def test_client_fetches_multiple_pages(tmp_path):
     assert total_count == 3
     assert [record.enterprise_name for record in records] == ["A", "B", "C"]
 
+
+def test_client_refreshes_token_after_auth_expired(tmp_path):
+    calls = []
+
+    class FakeAuthManager:
+        def __init__(self):
+            self.authorization = "Bearer expired"
+            self.refreshes = 0
+
+        def can_refresh(self):
+            return True
+
+        def get_authorization(self):
+            return self.authorization
+
+        def refresh_authorization(self):
+            self.refreshes += 1
+            self.authorization = "Bearer fresh"
+            return self.authorization
+
+    def requester(url, headers, timeout):
+        calls.append(headers["Authorization"])
+        if len(calls) == 1:
+            return 401, json.dumps({"code": 401, "message": "请先进行登录"})
+        return 200, json.dumps(
+            payload(
+                [{"unid": "d1", "enterpriseUnid": "e1", "enterpriseName": "A"}],
+                1,
+            )
+        )
+
+    auth_manager = FakeAuthManager()
+    client = ApiClient(
+        make_config(tmp_path),
+        requester=requester,
+        auth_manager=auth_manager,
+    )
+
+    records, total_count = client.fetch_records()
+
+    assert auth_manager.refreshes == 1
+    assert calls == ["Bearer expired", "Bearer fresh"]
+    assert total_count == 1
+    assert [record.enterprise_name for record in records] == ["A"]

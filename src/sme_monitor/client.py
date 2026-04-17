@@ -9,6 +9,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
+from .auth import AuthManager, AuthRefreshError
 from .config import Config, ConfigError
 from .models import DemandRecord
 
@@ -46,9 +47,15 @@ def default_requester(url: str, headers: Mapping[str, str], timeout: float) -> t
 
 
 class ApiClient:
-    def __init__(self, config: Config, requester: RequestCallable | None = None) -> None:
+    def __init__(
+        self,
+        config: Config,
+        requester: RequestCallable | None = None,
+        auth_manager: AuthManager | None = None,
+    ) -> None:
         self.config = config
         self.requester = requester or default_requester
+        self.auth_manager = auth_manager or AuthManager(config)
 
     def fetch_records(self) -> tuple[list[DemandRecord], int]:
         all_records: list[DemandRecord] = []
@@ -100,11 +107,30 @@ class ApiClient:
             ),
         }
         url = f"{self.config.api_url}?{urllib.parse.urlencode(params)}"
-        try:
-            headers = self._headers()
-        except ConfigError as exc:
-            raise AuthExpiredError(str(exc)) from exc
 
+        did_refresh = False
+        while True:
+            try:
+                headers = self._headers()
+            except ConfigError as exc:
+                if self._refresh_authorization(exc, did_refresh):
+                    did_refresh = True
+                    continue
+                raise AuthExpiredError(str(exc)) from exc
+
+            try:
+                return self._request_json_with_headers(url, headers)
+            except AuthExpiredError as exc:
+                if self._refresh_authorization(exc, did_refresh):
+                    did_refresh = True
+                    continue
+                raise
+
+    def _request_json_with_headers(
+        self,
+        url: str,
+        headers: Mapping[str, str],
+    ) -> dict[str, Any]:
         last_error: BaseException | None = None
         for attempt in range(1, self.config.request_retries + 1):
             try:
@@ -155,7 +181,7 @@ class ApiClient:
 
     def _headers(self) -> dict[str, str]:
         headers = {
-            "Authorization": self.config.get_authorization(),
+            "Authorization": self.auth_manager.get_authorization(),
             "Cache-Control": "no-cache",
             "Accept": "application/json, text/plain, */*",
             "User-Agent": "sme-monitor/0.1",
@@ -163,6 +189,18 @@ class ApiClient:
         if self.config.cookie:
             headers["Cookie"] = self.config.cookie
         return headers
+
+    def _refresh_authorization(self, exc: BaseException, did_refresh: bool) -> bool:
+        if did_refresh or not self.auth_manager.can_refresh():
+            return False
+        LOGGER.info("Refreshing SME authorization after login state rejection")
+        try:
+            self.auth_manager.refresh_authorization()
+        except (AuthRefreshError, ConfigError) as refresh_exc:
+            raise AuthExpiredError(
+                f"{exc}; token refresh failed: {refresh_exc}"
+            ) from refresh_exc
+        return True
 
     def _parse_response(self, status: int, body: str) -> dict[str, Any]:
         if status in (401, 403):

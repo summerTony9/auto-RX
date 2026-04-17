@@ -14,6 +14,12 @@ class ConfigError(ValueError):
 class Config:
     authorization: str = ""
     authorization_file: Path | None = None
+    login_username: str = ""
+    login_password: str = ""
+    login_url: str = "https://www.smeservice.com/wx-xcx/rxapi/sys/auth/api/login"
+    login_password_encoding: str = "rsa"
+    login_request_format: str = "json"
+    login_rsa_public_key: str = ""
 
     notify_mode: str = "smtp"
     smtp_host: str = ""
@@ -46,10 +52,20 @@ class Config:
         authorization = _get(env, "SME_AUTHORIZATION")
         authorization_file_raw = _get(env, "SME_AUTHORIZATION_FILE")
         authorization_file = Path(authorization_file_raw) if authorization_file_raw else None
+        login_username = _get(env, "SME_LOGIN_USERNAME")
+        login_password = _get(env, "SME_LOGIN_PASSWORD")
 
         required: list[str] = []
-        if not authorization and authorization_file is None:
-            required.append("SME_AUTHORIZATION or SME_AUTHORIZATION_FILE")
+        if login_username and not login_password:
+            required.append("SME_LOGIN_PASSWORD")
+        if login_password and not login_username:
+            required.append("SME_LOGIN_USERNAME")
+        if not authorization and authorization_file is None and not (
+            login_username and login_password
+        ):
+            required.append(
+                "SME_AUTHORIZATION or SME_AUTHORIZATION_FILE or SME_LOGIN_USERNAME/SME_LOGIN_PASSWORD"
+            )
         if notify_mode == "smtp":
             required.extend(
                 [
@@ -71,9 +87,33 @@ class Config:
         if smtp_mode not in {"starttls", "ssl", "plain"}:
             raise ConfigError("SME_SMTP_MODE must be one of: starttls, ssl, plain")
 
+        login_password_encoding = _get(
+            env,
+            "SME_LOGIN_PASSWORD_ENCODING",
+            "rsa",
+        ).lower()
+        if login_password_encoding not in {"rsa", "base64", "plain"}:
+            raise ConfigError(
+                "SME_LOGIN_PASSWORD_ENCODING must be one of: rsa, base64, plain"
+            )
+
+        login_request_format = _get(env, "SME_LOGIN_REQUEST_FORMAT", "json").lower()
+        if login_request_format not in {"json", "form"}:
+            raise ConfigError("SME_LOGIN_REQUEST_FORMAT must be one of: json, form")
+
         return cls(
             authorization=normalize_authorization(authorization),
             authorization_file=authorization_file,
+            login_username=login_username,
+            login_password=login_password,
+            login_url=_get(
+                env,
+                "SME_LOGIN_URL",
+                "https://www.smeservice.com/wx-xcx/rxapi/sys/auth/api/login",
+            ),
+            login_password_encoding=login_password_encoding,
+            login_request_format=login_request_format,
+            login_rsa_public_key=_get(env, "SME_LOGIN_RSA_PUBLIC_KEY"),
             notify_mode=notify_mode,
             cookie=_get(env, "SME_COOKIE") or None,
             smtp_host=_get(env, "SMTP_HOST"),
@@ -129,6 +169,9 @@ class Config:
         if self.authorization:
             return self.authorization
         raise ConfigError("Missing login token: set SME_AUTHORIZATION or SME_AUTHORIZATION_FILE")
+
+    def has_login_credentials(self) -> bool:
+        return bool(self.login_username and self.login_password)
 
 
 def _get(env: Mapping[str, str], name: str, default: str = "") -> str:
